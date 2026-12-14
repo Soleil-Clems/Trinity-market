@@ -23,6 +23,7 @@ Elles sont validées au démarrage par `src/config/env.ts`. Si une variable manq
 | `CORS_ORIGIN` | Oui | — | Origines autorisées, séparées par des virgules |
 | `DATABASE_URL` | Oui | — | URL de connexion PostgreSQL |
 | `JWT_SECRET` | Oui | — | Secret de signature des access tokens, 32 caractères minimum |
+| `MICROSOFT_TENANT_ID`, `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET` | Non, mais les trois ensemble | — | Application Microsoft Entra ID de la connexion Microsoft |
 | `APP_URL` | Oui | — | Adresse publique du front, utilisée pour les liens envoyés par mail |
 | `SMTP_HOST` | Oui | — | Serveur SMTP (`mailpit` en dev) |
 | `SMTP_PORT` | Oui | — | Port SMTP (`1025` pour Mailpit) |
@@ -132,6 +133,28 @@ Les guards s'exécutent dans cet ordre : `AuthGuard` (401), `RolesGuard` puis `O
 
 Dans un contrôleur, l'utilisateur connecté se récupère avec `@CurrentUser() user: AuthenticatedUser`. Le type doit être importé avec `import type`, sinon la compilation échoue.
 
+## Connexion Microsoft
+
+Flux OpenID Connect *Authorization Code + PKCE* avec Microsoft Entra ID, implémenté avec `openid-client` dans `src/auth/microsoft/`.
+
+| Route | Rôle |
+| --- | --- |
+| `GET /api/auth/microsoft` | Redirige vers Microsoft. `state`, `nonce` et `code_verifier` sont gardés dans le cookie `microsoft_auth` (`httpOnly`, `SameSite=Lax`, 10 minutes), signé par HMAC avec une clé dérivée de `JWT_SECRET`. |
+| `GET /api/auth/microsoft/callback` | Vérifie le `state`, échange le code avec le `code_verifier`, vérifie l'ID token (signature par les clés JWKS, `iss`, `aud`, `nonce`, expiration), rattache le compte puis ouvre la même session que le login par mot de passe |
+
+- **Rattachement** : par l'identifiant Microsoft (`oid`) si le compte est déjà lié, sinon par l'email (`email`, ou à défaut `preferred_username`) d'un compte créé par un manager, et sans `microsoftId`. L'`oid` est alors enregistré. Aucun compte n'est jamais créé par ce flux.
+- **Fin du flux** : en cas de succès, redirection vers `APP_URL/` avec le cookie de refresh posé, et le front récupère son access token avec `POST /api/auth/refresh`. En cas d'échec, redirection vers `APP_URL/login?error=<code>` :
+
+| Code | Cas |
+| --- | --- |
+| `microsoft_account_unknown` | Aucun compte créé par un manager pour cette identité, compte supprimé, ou déjà lié à une autre identité Microsoft |
+| `microsoft_invalid_state` | `state` absent, différent ou expiré |
+| `microsoft_cancelled` | L'utilisateur a refusé sur l'écran Microsoft |
+| `microsoft_failed` | Échange du code ou vérification de l'ID token en échec (détail dans les logs) |
+| `microsoft_unavailable` | Variables `MICROSOFT_*` absentes |
+
+- **Configuration** : `MICROSOFT_TENANT_ID`, `MICROSOFT_CLIENT_ID` et `MICROSOFT_CLIENT_SECRET`, dans le `.env` racine. Elles sont facultatives, mais toutes les trois ou aucune. L'application Entra ID est de type Web, avec l'URI de redirection `APP_URL/api/auth/microsoft/callback`.
+
 ## Mails en développement
 
 Mailpit intercepte les mails envoyés par le backend (`SMTP_HOST=mailpit`, `SMTP_PORT=1025`) et les affiche sur http://localhost:8025. Aucun mail ne sort réellement. Les tests d'intégration remplacent `MailService` par un faux qui garde les mails en mémoire.
@@ -171,7 +194,7 @@ export class CreateTeamDto extends createZodDto(
 
 ## Logs
 
-Les logs sortent en JSON sur la sortie standard (Pino). Chaque requête reçoit un identifiant, renvoyé dans l'en-tête `x-request-id` et repris dans le champ `requestId` des erreurs. Les en-têtes `authorization` et `cookie` sont masqués, et `/api/health` n'est pas journalisé.
+Les logs sortent en JSON sur la sortie standard (Pino). Chaque requête reçoit un identifiant, renvoyé dans l'en-tête `x-request-id` et repris dans le champ `requestId` des erreurs. Les en-têtes `authorization` et `cookie` sont masqués, et `/api/health` n'est pas journalisé. En développement, `pino-pretty` les affiche sur une ligne lisible (heure, niveau, `METHODE /url → statut (durée)`) ; `make logs-back` suit uniquement ceux du backend.
 
 ## Commandes
 

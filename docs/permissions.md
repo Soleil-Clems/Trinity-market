@@ -46,6 +46,8 @@ peut pas deviner quels identifiants existent hors de ses équipes.
 | `POST /api/auth/login` | B-03 | Oui | Oui | Oui | Oui | — |
 | `POST /api/auth/refresh` | B-03 | Oui | Oui | Oui | Oui | — |
 | `POST /api/auth/logout` | B-03 | Oui | Oui | Oui | Oui | — |
+| `GET /api/auth/microsoft` | B-05 | Oui | Oui | Oui | Oui | — |
+| `GET /api/auth/microsoft/callback` | B-05 | Oui | Oui | Oui | Oui | — |
 | `POST /api/auth/forgot-password` | B-04 | Oui | Oui | Oui | Oui | — |
 | `POST /api/auth/reset-password` | B-04 | Oui | Oui | Oui | Oui | — |
 | `PATCH /api/me/password` | B-04 | Non | Oui | Oui | Oui | — |

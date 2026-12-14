@@ -99,6 +99,15 @@ export class AuthService {
     return this.openSession(user, rotation.refreshToken);
   }
 
+  async openSessionForUser(userId: string): Promise<Session> {
+    const user = await this.prisma.user.findUniqueOrThrow({
+      where: { id: userId },
+      select: SESSION_USER_FIELDS,
+    });
+
+    return this.openSession(user, await this.refreshTokens.issue(user.id));
+  }
+
   async logout(refreshToken: string | undefined): Promise<void> {
     if (refreshToken) {
       await this.refreshTokens.revoke(refreshToken);
