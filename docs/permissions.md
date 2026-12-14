@@ -32,7 +32,7 @@ La colonne **Contrôle** dit comment la restriction est appliquée :
 | utilisateur | `@CanAccessUser()` : l'`{id}` de la route doit être soi, un membre d'une équipe gérée, ou n'importe qui pour un admin |
 | équipe | `@CanAccessTeam()` : l'`{id}` de la route doit être une équipe gérée, ou n'importe laquelle pour un admin |
 | filtre | Route de liste : le service filtre les résultats avec `AccessPolicyService.visibleUsers()` ou `visibleTeams()` |
-| session | La session doit appartenir à un utilisateur accessible ; à implémenter avec B-09 |
+| session | `ClocksService.correct()` : la session doit appartenir à un utilisateur accessible, et jamais à soi-même (un manager ne corrige pas ses propres pointages) |
 
 Une route refusée par le contrôle de propriété renvoie 403, même si la ressource n'existe pas : un manager ne
 peut pas deviner quels identifiants existent hors de ses équipes.
