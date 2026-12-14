@@ -4,6 +4,13 @@ import { APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
 import { Env } from '../config/env.js';
 import { MailModule } from '../mail/mail.module.js';
+import {
+  MICROSOFT_OIDC_CLIENT,
+  MicrosoftAuthController,
+} from './microsoft/microsoft-auth.controller.js';
+import { MicrosoftAccountService } from './microsoft/microsoft-account.service.js';
+import { MicrosoftOidcClient } from './microsoft/microsoft-oidc.client.js';
+import { PendingAuthorizationSealer } from './microsoft/pending-authorization.js';
 import { AccessPolicyService } from './access/access-policy.service.js';
 import { OwnershipGuard } from './access/ownership.guard.js';
 import { RolesGuard } from './access/roles.guard.js';
@@ -32,10 +39,39 @@ import { RefreshTokenService } from './refresh-token.service.js';
       }),
     }),
   ],
-  controllers: [AuthController],
+  controllers: [AuthController, MicrosoftAuthController],
   providers: [
     AccessPolicyService,
     AuthService,
+    MicrosoftAccountService,
+    {
+      provide: PendingAuthorizationSealer,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService<Env, true>) =>
+        new PendingAuthorizationSealer(
+          config.get('JWT_SECRET', { infer: true }),
+        ),
+    },
+    {
+      provide: MICROSOFT_OIDC_CLIENT,
+      inject: [ConfigService],
+      useFactory: (config: ConfigService<Env, true>) => {
+        const tenantId = config.get('MICROSOFT_TENANT_ID', { infer: true });
+        const clientId = config.get('MICROSOFT_CLIENT_ID', { infer: true });
+        const clientSecret = config.get('MICROSOFT_CLIENT_SECRET', {
+          infer: true,
+        });
+
+        return tenantId && clientId && clientSecret
+          ? new MicrosoftOidcClient({
+              issuer: MicrosoftOidcClient.issuerFor(tenantId),
+              clientId,
+              clientSecret,
+              redirectUri: `${config.get('APP_URL', { infer: true })}/api/auth/microsoft/callback`,
+            })
+          : null;
+      },
+    },
     AttemptLimiterService,
     PasswordManagementService,
     PasswordService,

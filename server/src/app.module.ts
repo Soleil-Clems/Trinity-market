@@ -5,6 +5,8 @@ import { LoggerModule } from 'nestjs-pino';
 import { AppController } from './app.controller.js';
 import { AppService } from './app.service.js';
 import { AuthModule } from './auth/auth.module.js';
+import { ClocksModule } from './clocks/clocks.module.js';
+import { ReportsModule } from './reports/reports.module.js';
 import { AllExceptionsFilter } from './common/filters/all-exceptions.filter.js';
 import { buildLoggerParams } from './common/logger/logger.config.js';
 import { ZodValidationPipe } from './common/validation/zod-validation.pipe.js';
@@ -27,6 +29,8 @@ import { UsersModule } from './users/users.module.js';
     }),
     PrismaModule,
     AuthModule,
+    ClocksModule,
+    ReportsModule,
     UsersModule,
   ],
   controllers: [AppController, HealthController],

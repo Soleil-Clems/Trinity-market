@@ -1,5 +1,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { buildLoggerParams, resolveRequestId } from './logger.config.js';
+import {
+  redactUrl,
+  buildLoggerParams,
+  resolveRequestId,
+} from './logger.config.js';
 
 function createExchange(headers: Record<string, string> = {}) {
   const setHeader = vi.fn();
@@ -47,5 +51,38 @@ describe('buildLoggerParams', () => {
     ['production', 'info'],
   ] as const)('uses the %s log level', (nodeEnv, level) => {
     expect(buildLoggerParams(nodeEnv).pinoHttp).toMatchObject({ level });
+  });
+
+  it('prints readable logs in development only', () => {
+    expect(buildLoggerParams('development').pinoHttp).toMatchObject({
+      transport: { target: 'pino-pretty' },
+    });
+    expect(buildLoggerParams('production').pinoHttp).not.toHaveProperty(
+      'transport',
+    );
+    expect(buildLoggerParams('test').pinoHttp).not.toHaveProperty('transport');
+  });
+
+  describe('redactUrl', () => {
+    it('masks the authorization code and state of the Microsoft callback', () => {
+      expect(
+        redactUrl(
+          '/api/auth/microsoft/callback?code=secret-code&state=abc&session_state=xyz',
+        ),
+      ).toBe(
+        '/api/auth/microsoft/callback?code=[REDACTED]&state=[REDACTED]&session_state=[REDACTED]',
+      );
+    });
+
+    it('keeps the other query parameters', () => {
+      expect(redactUrl('/api/users?page=2&search=karim')).toBe(
+        '/api/users?page=2&search=karim',
+      );
+    });
+
+    it('leaves a URL without query string untouched', () => {
+      expect(redactUrl('/api/health')).toBe('/api/health');
+      expect(redactUrl(undefined)).toBeUndefined();
+    });
   });
 });

@@ -1,6 +1,6 @@
 COMPOSE := docker compose --project-directory . -f .docker/docker-compose.yml
 
-.PHONY: up server client build down clean logs ps seed migration test-int stop push
+.PHONY: up server client build down clean logs logs-back ps seed migration test-int stop push
 
 ifeq (push,$(firstword $(MAKECMDGOALS)))
 MSG := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
@@ -34,6 +34,9 @@ clean:
 
 logs:
 	$(COMPOSE) logs -f
+
+logs-back:
+	$(COMPOSE) logs -f backend
 
 ps:
 	$(COMPOSE) ps

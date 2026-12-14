@@ -326,7 +326,9 @@ describe('Users (integration)', () => {
         'marc',
       ).expect(422);
 
-      expect(response.body.details.map(({ path }) => path).sort()).toEqual([
+      const details = response.body.details as { path: string }[];
+
+      expect(details.map(({ path }) => path).sort()).toEqual([
         'email',
         'phone',
       ]);

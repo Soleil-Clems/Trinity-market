@@ -66,4 +66,37 @@ describe('validateEnv', () => {
       new RegExp(key),
     );
   });
+
+  describe('Microsoft sign-in', () => {
+    const MICROSOFT = {
+      MICROSOFT_TENANT_ID: 'tenant-id',
+      MICROSOFT_CLIENT_ID: 'client-id',
+      MICROSOFT_CLIENT_SECRET: 'client-secret',
+    };
+
+    it('is optional', () => {
+      expect(validateEnv(BASE).MICROSOFT_CLIENT_ID).toBeUndefined();
+    });
+
+    it('treats empty values as missing', () => {
+      const env = validateEnv({
+        ...BASE,
+        MICROSOFT_TENANT_ID: '',
+        MICROSOFT_CLIENT_ID: '',
+        MICROSOFT_CLIENT_SECRET: '',
+      });
+
+      expect(env.MICROSOFT_TENANT_ID).toBeUndefined();
+    });
+
+    it('accepts the three variables together', () => {
+      expect(validateEnv({ ...BASE, ...MICROSOFT })).toMatchObject(MICROSOFT);
+    });
+
+    it('throws when only some of them are set', () => {
+      expect(() =>
+        validateEnv({ ...BASE, MICROSOFT_CLIENT_ID: 'client-id' }),
+      ).toThrow(/MICROSOFT_TENANT_ID.*MICROSOFT_CLIENT_SECRET/);
+    });
+  });
 });

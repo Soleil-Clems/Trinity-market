@@ -11,19 +11,26 @@ function baseOptions(secure: boolean): CookieOptions {
   };
 }
 
-export function readRefreshCookie(request: Request): string | undefined {
+export function readCookie(
+  request: Request,
+  cookieName: string,
+): string | undefined {
   const pairs = (request.headers.cookie ?? '').split(';');
 
   for (const pair of pairs) {
     const separator = pair.indexOf('=');
     const name = pair.slice(0, separator).trim();
 
-    if (separator > 0 && name === REFRESH_COOKIE_NAME) {
+    if (separator > 0 && name === cookieName) {
       return decodeURIComponent(pair.slice(separator + 1).trim());
     }
   }
 
   return undefined;
+}
+
+export function readRefreshCookie(request: Request): string | undefined {
+  return readCookie(request, REFRESH_COOKIE_NAME);
 }
 
 export function setRefreshCookie(
