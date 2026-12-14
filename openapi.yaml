@@ -1,0 +1,1042 @@
+openapi: 3.1.0
+info:
+  title: Time Manager API
+  version: 0.1.0
+  description: |
+    Contrat de l'API REST consommée par le client web (client/). Le front n'utilise que cette API.
+
+    Conventions
+    - Toutes les routes sont préfixées par /api (Traefik route /api vers le backend).
+    - Authentification par jeton d'accès Bearer (15 min), renouvelé par POST /auth/refresh grâce au cookie httpOnly de refresh.
+    - Heures : ISO 8601 en UTC. Les heures de pointage sont fixées par le serveur, jamais par le client.
+    - Rôles : EMPLOYEE, MANAGER, ADMIN. L'extension x-roles indique qui peut appeler chaque route ; toute autre personne reçoit 403. La vraie sécurité est côté backend (B-06), le front ne fait que masquer ce qui n'est pas autorisé.
+    - Cloisonnement : un MANAGER ne voit que les membres de ses équipes, un EMPLOYEE que ses propres données.
+
+    Écarts avec le schéma Prisma actuel (server/prisma/schema.prisma), à trancher par le backend
+    - CorrectionRequest : aucun modèle. Nécessaire pour les demandes de correction des employés.
+    - Message : aucun modèle. Nécessaire pour la boîte de réception.
+    - Jours de télétravail fixes : aucun champ.
+    - Team.trackPunctuality : aucun champ (le front suit la ponctualité seulement pour certaines équipes).
+    - AbsenceType : le front distingue aussi SICK_LEAVE (arrêt maladie) et UNPAID (sans solde), le schéma n'a que OTHER.
+    - Pauses : le front affiche une durée de pause par journée ; le schéma les représente par plusieurs WorkSession dans la journée.
+
+    Les routes marquées x-status existing existent déjà dans le backend ; les autres sont attendues.
+servers:
+  - url: /api
+security:
+  - bearer: []
+tags:
+  - name: auth
+  - name: users
+  - name: teams
+  - name: work-sessions
+  - name: correction-requests
+  - name: absences
+  - name: audit-logs
+  - name: messages
+  - name: reports
+
+paths:
+  /auth/login:
+    post:
+      tags: [auth]
+      summary: Connexion par email et mot de passe
+      x-status: existing
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/LoginRequest' }
+      responses:
+        '200':
+          description: Session ouverte. Pose aussi le cookie httpOnly de refresh.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Invalid' }
+        '429': { $ref: '#/components/responses/TooMany' }
+
+  /auth/microsoft:
+    get:
+      tags: [auth]
+      summary: Démarre la connexion avec un compte Microsoft
+      description: Redirige vers Microsoft Entra ID (OpenID Connect). Utilisé par le bouton « Se connecter avec Microsoft » de la page de connexion.
+      security: []
+      responses:
+        '302': { description: Redirection vers Microsoft }
+
+  /auth/microsoft/callback:
+    get:
+      tags: [auth]
+      summary: Retour de Microsoft après connexion
+      description: Rattache le compte par User.microsoftId (ou par email au premier passage), pose le cookie de refresh puis redirige vers le front. Le front obtient ensuite son jeton d'accès par POST /auth/refresh. Les mocks du front simplifient ce parcours en répondant directement une Session (200).
+      security: []
+      parameters:
+        - { name: code, in: query, required: true, schema: { type: string } }
+        - { name: state, in: query, required: true, schema: { type: string } }
+      responses:
+        '302': { description: Redirection vers le front (/employe ou /dashboard selon le rôle) }
+        '403': { description: Compte Microsoft inconnu de Trinity Market }
+
+  /auth/refresh:
+    post:
+      tags: [auth]
+      summary: Renouvelle la session et remplace le refresh token
+      x-status: existing
+      security: []
+      responses:
+        '200':
+          description: Nouvelle session
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Session' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: Déconnexion
+      x-status: existing
+      responses:
+        '204': { description: Session révoquée, cookie effacé }
+
+  /auth/forgot-password:
+    post:
+      tags: [auth]
+      summary: Envoie un lien de réinitialisation valable 30 minutes
+      x-status: existing
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email]
+              properties:
+                email: { type: string, format: email, maxLength: 255 }
+      responses:
+        '202': { description: Demande prise en compte, même si l'email ne correspond à aucun compte }
+        '429': { $ref: '#/components/responses/TooMany' }
+
+  /auth/reset-password:
+    post:
+      tags: [auth]
+      summary: Définit le mot de passe depuis un lien de réinitialisation ou d'activation
+      x-status: existing
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token, password]
+              properties:
+                token: { type: string }
+                password: { type: string, minLength: 12 }
+      responses:
+        '204': { description: Mot de passe défini, toutes les sessions du compte sont révoquées }
+        '400': { description: Lien inconnu, expiré ou déjà utilisé }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /me:
+    get:
+      tags: [users]
+      summary: Profil de la personne connectée
+      description: Inclut ses équipes et leurs managers, pour que l'employé les voie sans avoir accès à GET /users.
+      x-roles: [EMPLOYEE, MANAGER, ADMIN]
+      x-status: existing
+      responses:
+        '200':
+          description: Profil
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+    patch:
+      tags: [users]
+      summary: Modifie ses propres coordonnées
+      description: Écran Mon profil. Seul le téléphone est modifiable par l'employé ; le reste est tenu par les RH.
+      x-roles: [EMPLOYEE, MANAGER, ADMIN]
+      x-status: existing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                phone: { type: [string, 'null'], maxLength: 30 }
+      responses:
+        '200':
+          description: Profil à jour
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+    delete:
+      tags: [users]
+      summary: Supprime son compte
+      description: Anonymise le compte (deletedAt, identité effacée). Les WorkSession sont conservées 3 ans (obligation légale) sous forme anonyme.
+      x-roles: [EMPLOYEE, MANAGER, ADMIN]
+      x-status: existing
+      responses:
+        '204': { description: Compte anonymisé, sessions révoquées }
+
+  /me/export:
+    get:
+      tags: [users]
+      summary: Export de ses données (droit d'accès RGPD)
+      x-roles: [EMPLOYEE, MANAGER, ADMIN]
+      responses:
+        '200':
+          description: Profil, pointages, absences, demandes et corrections le concernant
+          content:
+            application/json:
+              schema: { type: object }
+
+  /users:
+    get:
+      tags: [users]
+      summary: Liste des collaborateurs
+      description: Écrans Dashboard, Supervision, Équipes. Un MANAGER ne reçoit que les membres de ses équipes.
+      x-roles: [MANAGER, ADMIN]
+      x-status: existing
+      parameters:
+        - { name: teamId, in: query, schema: { type: string, format: uuid } }
+        - { name: role, in: query, schema: { $ref: '#/components/schemas/Role' } }
+        - { name: search, in: query, description: Recherche sur le nom ou l'email, schema: { type: string } }
+        - { name: page, in: query, schema: { type: integer, minimum: 1, default: 1 } }
+        - { name: pageSize, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: Collaborateurs, une page à la fois
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserPage' }
+    post:
+      tags: [users]
+      summary: Crée un collaborateur
+      description: Fiche collaborateur, mode création (objectif moins d'une minute pour un saisonnier). Envoie un lien d'activation par mail.
+      x-roles: [MANAGER, ADMIN]
+      x-status: existing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserCreate' }
+      responses:
+        '201':
+          description: Collaborateur créé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '409': { description: Email déjà utilisé }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /users/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/userId'
+    get:
+      tags: [users]
+      summary: Fiche d'un collaborateur
+      x-roles: [EMPLOYEE, MANAGER, ADMIN]
+      x-status: existing
+      responses:
+        '200':
+          description: Collaborateur
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [users]
+      summary: Modifie un collaborateur
+      x-roles: [MANAGER, ADMIN]
+      x-status: existing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UserUpdate' }
+      responses:
+        '200':
+          description: Collaborateur à jour
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/User' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /users/{userId}/shifts:
+    parameters:
+      - $ref: '#/components/parameters/userId'
+    get:
+      tags: [users]
+      summary: Créneaux prévus d'un collaborateur sur une période
+      x-roles: [EMPLOYEE, MANAGER, ADMIN]
+      description: Un EMPLOYEE ne peut lire que les siens.
+      parameters:
+        - $ref: '#/components/parameters/from'
+        - $ref: '#/components/parameters/to'
+      responses:
+        '200':
+          description: Créneaux
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Shift' }
+    put:
+      tags: [users]
+      summary: Définit le créneau type et les jours de télétravail
+      description: Écran fiche collaborateur (horaires de travail, jours fixes en télétravail). Le backend décline le créneau type en Shift par jour ouvré. Les jours de télétravail n'ont pas encore de modèle.
+      x-roles: [MANAGER, ADMIN]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkPattern' }
+      responses:
+        '204': { description: Créneau enregistré }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /teams:
+    get:
+      tags: [teams]
+      summary: Liste des équipes
+      description: Écran Équipes (organigramme). Un MANAGER ne reçoit que ses équipes.
+      x-roles: [MANAGER, ADMIN]
+      responses:
+        '200':
+          description: Équipes avec leurs membres
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Team' }
+    post:
+      tags: [teams]
+      summary: Crée une équipe
+      x-roles: [ADMIN]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TeamCreate' }
+      responses:
+        '201':
+          description: Équipe créée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Team' }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /teams/{teamId}:
+    parameters:
+      - $ref: '#/components/parameters/teamId'
+    patch:
+      tags: [teams]
+      summary: Modifie une équipe
+      x-roles: [ADMIN]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TeamCreate' }
+      responses:
+        '200':
+          description: Équipe à jour
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Team' }
+    delete:
+      tags: [teams]
+      summary: Supprime une équipe
+      x-roles: [ADMIN]
+      responses:
+        '204': { description: Équipe supprimée, les membres et leurs pointages sont conservés }
+
+  /teams/{teamId}/members:
+    parameters:
+      - $ref: '#/components/parameters/teamId'
+    post:
+      tags: [teams]
+      summary: Ajoute un collaborateur à l'équipe
+      x-roles: [MANAGER, ADMIN]
+      description: Un MANAGER ne peut ajouter qu'à ses propres équipes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userId]
+              properties:
+                userId: { type: string, format: uuid }
+      responses:
+        '204': { description: Membre ajouté }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { description: Déjà membre }
+
+  /teams/{teamId}/members/{userId}:
+    parameters:
+      - $ref: '#/components/parameters/teamId'
+      - $ref: '#/components/parameters/userId'
+    delete:
+      tags: [teams]
+      summary: Retire un collaborateur de l'équipe
+      x-roles: [MANAGER, ADMIN]
+      responses:
+        '204': { description: Membre retiré, ses pointages sont conservés }
+
+  /users/{userId}/sessions:
+    parameters:
+      - $ref: '#/components/parameters/userId'
+    get:
+      tags: [work-sessions]
+      summary: Pointages d'un collaborateur sur une période
+      description: |
+        Base de tous les calculs du front. Renvoie les sessions qui chevauchent la période (31 jours par défaut, 366 au plus).
+        Un EMPLOYEE ne lit que les siennes, un MANAGER celles des membres de ses équipes.
+      x-roles: [EMPLOYEE, MANAGER, ADMIN]
+      x-status: existing
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date-time } }
+        - { name: to, in: query, schema: { type: string, format: date-time } }
+      responses:
+        '200':
+          description: Sessions de travail
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionList' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /work-sessions:
+    post:
+      tags: [work-sessions]
+      summary: Crée un pointage manquant (correction)
+      description: Écran page d'un membre, bouton Corriger sur une journée sans pointage. source vaut MANUAL. Écrit un AuditLog.
+      x-roles: [MANAGER, ADMIN]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkSessionManual' }
+      responses:
+        '201':
+          description: Pointage créé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkSession' }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /me/clock:
+    get:
+      tags: [work-sessions]
+      summary: État de pointage de la personne connectée
+      description: Écran Pointer et Mon Pointage, pour savoir quel bouton afficher.
+      x-roles: [EMPLOYEE, MANAGER, ADMIN]
+      x-status: existing
+      responses:
+        '200':
+          description: État courant
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClockState' }
+    post:
+      tags: [work-sessions]
+      summary: Bascule le pointage (OUT → IN → OUT)
+      description: |
+        L'heure est fixée par le serveur. Un second clic dans les 10 secondes ne bascule pas.
+        Une pause est une sortie suivie d'une nouvelle arrivée : le serveur ne distingue pas une pause d'une fin de journée.
+      x-roles: [EMPLOYEE, MANAGER, ADMIN]
+      x-status: existing
+      responses:
+        '200':
+          description: Nouvel état
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ClockState' }
+
+  /sessions/{sessionId}:
+    parameters:
+      - { name: sessionId, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [work-sessions]
+      summary: Corrige un pointage
+      description: Écran page d'un membre. Motif obligatoire. Écrit un AuditLog avec la valeur avant, la valeur après, l'auteur et le motif.
+      x-roles: [MANAGER, ADMIN]
+      x-status: existing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WorkSessionCorrection' }
+      responses:
+        '200':
+          description: Pointage corrigé
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/WorkSession' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /audit-logs:
+    get:
+      tags: [audit-logs]
+      summary: Historique des corrections
+      description: Écran Corrections et page d'un membre. Consultable en cas de contrôle de l'inspection du travail.
+      x-roles: [MANAGER, ADMIN]
+      parameters:
+        - { name: entityType, in: query, schema: { type: string, enum: [WorkSession, Absence, User, Team] } }
+        - { name: userId, in: query, description: Collaborateur concerné, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/from'
+        - $ref: '#/components/parameters/to'
+      responses:
+        '200':
+          description: Entrées du journal, les plus récentes d'abord
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/AuditLog' }
+
+  /correction-requests:
+    get:
+      tags: [correction-requests]
+      summary: Demandes de correction
+      description: Écrans Corrections, Supervision (compteur de la sidebar) et Mes demandes. Un EMPLOYEE ne reçoit que les siennes. Nouveau modèle à créer.
+      x-roles: [EMPLOYEE, MANAGER, ADMIN]
+      parameters:
+        - { name: status, in: query, schema: { $ref: '#/components/schemas/RequestStatus' } }
+        - { name: teamId, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Demandes
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/CorrectionRequest' }
+    post:
+      tags: [correction-requests]
+      summary: Demande une correction de ses heures
+      description: Écrans Pointer (départ non pointé), Mes heures (contester une journée) et Mes demandes.
+      x-roles: [EMPLOYEE, MANAGER, ADMIN]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CorrectionRequestCreate' }
+      responses:
+        '201':
+          description: Demande envoyée au manager
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CorrectionRequest' }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /correction-requests/{requestId}/approve:
+    parameters:
+      - $ref: '#/components/parameters/requestId'
+    post:
+      tags: [correction-requests]
+      summary: Applique une demande de correction
+      description: Corrige ou crée la WorkSession concernée et écrit un AuditLog dont le motif reprend celui de l'employé.
+      x-roles: [MANAGER, ADMIN]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                comment: { type: [string, 'null'] }
+      responses:
+        '200':
+          description: Demande appliquée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CorrectionRequest' }
+        '409': { description: Demande déjà traitée }
+
+  /correction-requests/{requestId}/reject:
+    parameters:
+      - $ref: '#/components/parameters/requestId'
+    post:
+      tags: [correction-requests]
+      summary: Refuse une demande de correction
+      x-roles: [MANAGER, ADMIN]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [comment]
+              properties:
+                comment: { type: string, minLength: 5, description: Motif du refus, visible par l'employé }
+      responses:
+        '200':
+          description: Demande refusée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CorrectionRequest' }
+        '409': { description: Demande déjà traitée }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /absences:
+    get:
+      tags: [absences]
+      summary: Absences sur une période
+      description: Écran Congés (calendrier par équipe) et listes de la semaine. Un EMPLOYEE ne reçoit que les siennes.
+      x-roles: [EMPLOYEE, MANAGER, ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/from'
+        - $ref: '#/components/parameters/to'
+        - { name: teamId, in: query, schema: { type: string, format: uuid } }
+        - { name: userId, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Absences
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Absence' }
+    post:
+      tags: [absences]
+      summary: Enregistre une absence
+      description: Écran Congés, bouton Ajouter un congé. Refusé si l'absence chevauche une absence existante du même collaborateur.
+      x-roles: [MANAGER, ADMIN]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AbsenceCreate' }
+      responses:
+        '201':
+          description: Absence enregistrée
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Absence' }
+        '409': { description: Chevauche une absence existante }
+        '422': { $ref: '#/components/responses/Invalid' }
+
+  /absences/{absenceId}:
+    parameters:
+      - { name: absenceId, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [absences]
+      summary: Supprime une absence
+      x-roles: [MANAGER, ADMIN]
+      responses:
+        '204': { description: Absence supprimée }
+
+  /me/messages:
+    get:
+      tags: [messages]
+      summary: Boîte de réception de la personne connectée
+      description: Écran Messages (espaces manager et employé) et compteur de la sidebar. Nouveau modèle à créer.
+      x-roles: [EMPLOYEE, MANAGER, ADMIN]
+      parameters:
+        - { name: unread, in: query, schema: { type: boolean } }
+      responses:
+        '200':
+          description: Messages non archivés, les plus récents d'abord
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Message' }
+
+  /me/messages/read-all:
+    post:
+      tags: [messages]
+      summary: Marque tous les messages comme lus
+      x-roles: [EMPLOYEE, MANAGER, ADMIN]
+      responses:
+        '204': { description: Tout est lu }
+
+  /me/messages/{messageId}:
+    parameters:
+      - { name: messageId, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [messages]
+      summary: Marque un message comme lu ou non lu
+      x-roles: [EMPLOYEE, MANAGER, ADMIN]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [read]
+              properties:
+                read: { type: boolean }
+      responses:
+        '204': { description: Message mis à jour }
+    delete:
+      tags: [messages]
+      summary: Archive un message
+      x-roles: [EMPLOYEE, MANAGER, ADMIN]
+      responses:
+        '204': { description: Message archivé }
+
+  /reports/timesheets:
+    get:
+      tags: [reports]
+      summary: Export des heures d'une période pour la paie
+      description: US-18. Pas encore utilisé par le front.
+      x-roles: [ADMIN]
+      parameters:
+        - $ref: '#/components/parameters/from'
+        - $ref: '#/components/parameters/to'
+        - { name: teamId, in: query, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Heures par collaborateur et par semaine, heures sup et corrections
+          content:
+            text/csv:
+              schema: { type: string }
+
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    userId: { name: userId, in: path, required: true, schema: { type: string, format: uuid } }
+    teamId: { name: teamId, in: path, required: true, schema: { type: string, format: uuid } }
+    requestId: { name: requestId, in: path, required: true, schema: { type: string, format: uuid } }
+    from: { name: from, in: query, required: true, description: Date de début incluse, schema: { type: string, format: date } }
+    to: { name: to, in: query, required: true, description: Date de fin incluse, schema: { type: string, format: date } }
+
+  responses:
+    Unauthorized:
+      description: Non connecté ou jeton expiré. Le front tente POST /auth/refresh puis rejoue la requête.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: Rôle ou périmètre insuffisant. Le front affiche la page 403.
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: Ressource introuvable
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Invalid:
+      description: Corps de requête invalide
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    TooMany:
+      description: Trop de tentatives. L'en-tête Retry-After donne le délai, affiché par le front.
+      headers:
+        Retry-After: { schema: { type: integer }, description: Secondes avant de réessayer }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    Role:
+      type: string
+      enum: [EMPLOYEE, MANAGER, ADMIN]
+
+    RequestStatus:
+      type: string
+      enum: [PENDING, APPROVED, REJECTED]
+
+    AbsenceType:
+      type: string
+      enum: [PAID_LEAVE, RTT, SICK_LEAVE, UNPAID, OTHER]
+      description: SICK_LEAVE et UNPAID sont demandés par le front, absents du schéma Prisma actuel.
+
+    Error:
+      type: object
+      required: [statusCode, message]
+      properties:
+        statusCode: { type: integer }
+        message: { type: string }
+        details:
+          type: array
+          items:
+            type: object
+            properties:
+              path: { type: string }
+              message: { type: string }
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 255 }
+        password: { type: string, minLength: 1, maxLength: 1024 }
+
+    Session:
+      type: object
+      required: [accessToken, tokenType, expiresIn, user]
+      properties:
+        accessToken: { type: string }
+        tokenType: { type: string, enum: [Bearer] }
+        expiresIn: { type: integer, example: 900 }
+        user:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            firstName: { type: string }
+            lastName: { type: string }
+            email: { type: string, format: email }
+            role: { $ref: '#/components/schemas/Role' }
+
+    User:
+      type: object
+      required: [id, firstName, lastName, email, role, contractMinutesPerWeek, status, teams]
+      properties:
+        id: { type: string, format: uuid }
+        employeeNumber: { type: string, example: AT-0211, description: Matricule affiché par le front. Absent du schéma actuel, l'id peut suffire. }
+        firstName: { type: string, maxLength: 100 }
+        lastName: { type: string, maxLength: 100 }
+        email: { type: string, format: email }
+        phone: { type: [string, 'null'] }
+        role: { $ref: '#/components/schemas/Role' }
+        contractMinutesPerWeek: { type: integer, example: 2100 }
+        timezone: { type: string, example: Europe/Paris }
+        status: { type: string, enum: [ACTIVE, INVITED], description: INVITED tant que le compte n'est pas activé }
+        teams:
+          type: array
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+        workPattern: { $ref: '#/components/schemas/WorkPattern' }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+
+    UserPage:
+      type: object
+      required: [items, page, pageSize, total]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/User' }
+        page: { type: integer }
+        pageSize: { type: integer }
+        total: { type: integer }
+
+    ClockState:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [IN, OUT] }
+        sessionId: { type: string, format: uuid }
+        since: { type: string, format: date-time }
+        forgotten: { type: boolean, description: Vrai si la session est ouverte depuis plus de 13 h }
+
+    SessionList:
+      type: object
+      required: [from, to, sessions]
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        sessions:
+          type: array
+          items: { $ref: '#/components/schemas/WorkSession' }
+
+    Me:
+      allOf:
+        - $ref: '#/components/schemas/User'
+
+    UserCreate:
+      type: object
+      required: [firstName, lastName, email, role, contractMinutesPerWeek]
+      properties:
+        firstName: { type: string, minLength: 1, maxLength: 100 }
+        lastName: { type: string, minLength: 1, maxLength: 100 }
+        email: { type: string, format: email, maxLength: 255 }
+        phone: { type: [string, 'null'], maxLength: 30 }
+        role: { $ref: '#/components/schemas/Role' }
+        contractMinutesPerWeek: { type: integer, minimum: 60, maximum: 2880 }
+        teamIds:
+          type: array
+          items: { type: string, format: uuid }
+        workPattern: { $ref: '#/components/schemas/WorkPattern' }
+
+    UserUpdate:
+      type: object
+      properties:
+        firstName: { type: string, minLength: 1, maxLength: 100 }
+        lastName: { type: string, minLength: 1, maxLength: 100 }
+        email: { type: string, format: email, maxLength: 255 }
+        phone: { type: [string, 'null'], maxLength: 30 }
+        role: { $ref: '#/components/schemas/Role' }
+        contractMinutesPerWeek: { type: integer, minimum: 60, maximum: 2880 }
+        teamIds:
+          type: array
+          items: { type: string, format: uuid }
+
+    WorkPattern:
+      type: object
+      description: Créneau type et jours de télétravail. Le créneau se décline en Shift ; les jours de télétravail n'ont pas encore de modèle.
+      required: [startTime, endTime]
+      properties:
+        startTime: { type: string, pattern: '^\d{2}:\d{2}$', example: '08:00' }
+        endTime: { type: string, pattern: '^\d{2}:\d{2}$', example: '16:00' }
+        breakMinutes: { type: integer, minimum: 0, maximum: 240, example: 60 }
+        remoteDays:
+          type: array
+          items: { type: string, enum: [MON, TUE, WED, THU, FRI, SAT, SUN] }
+
+    Shift:
+      type: object
+      required: [id, userId, date, startTime, endTime]
+      properties:
+        id: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        date: { type: string, format: date }
+        startTime: { type: string, example: '08:00' }
+        endTime: { type: string, example: '16:00' }
+
+    Team:
+      type: object
+      required: [id, name, managerId, memberIds]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 100 }
+        description: { type: [string, 'null'], description: Le front y range le département (Opérations, Service client, IT, Finance, RH). }
+        managerId: { type: string, format: uuid }
+        trackPunctuality: { type: boolean, description: Absent du schéma actuel. }
+        memberIds:
+          type: array
+          items: { type: string, format: uuid }
+
+    TeamCreate:
+      type: object
+      required: [name, managerId]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 100 }
+        description: { type: [string, 'null'] }
+        managerId: { type: string, format: uuid }
+        trackPunctuality: { type: boolean, default: true }
+
+    WorkSession:
+      type: object
+      required: [id, userId, clockIn, source]
+      properties:
+        id: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        clockIn: { type: string, format: date-time }
+        clockOut: { type: [string, 'null'], format: date-time, description: null tant que la session est ouverte }
+        source: { type: string, enum: [WEB, MANUAL] }
+        forgotten: { type: boolean, description: Session ouverte depuis plus de 13 h }
+        endReason: { type: [string, 'null'], enum: [END_OF_DAY, BREAK, null], description: Raison de la sortie. BREAK signifie que la personne est en pause. Absent du schéma Prisma actuel. }
+        corrected: { type: boolean, description: Vrai si un AuditLog existe pour cette session. Affiché « Corrigé » par le front. }
+
+    WorkSessionManual:
+      type: object
+      required: [userId, clockIn, reason]
+      properties:
+        userId: { type: string, format: uuid }
+        clockIn: { type: string, format: date-time }
+        clockOut: { type: [string, 'null'], format: date-time }
+        reason: { type: string, minLength: 5 }
+
+    WorkSessionCorrection:
+      type: object
+      required: [reason]
+      properties:
+        clockIn: { type: string, format: date-time }
+        clockOut: { type: [string, 'null'], format: date-time }
+        reason: { type: string, minLength: 5, description: Motif obligatoire, conservé dans l'AuditLog }
+
+    AuditLog:
+      type: object
+      required: [id, action, entityType, entityId, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        actorId: { type: [string, 'null'], format: uuid }
+        actorName: { type: string, description: Nom de l'auteur, pour l'affichage }
+        action: { type: string, example: WORK_SESSION_CORRECTED }
+        entityType: { type: string }
+        entityId: { type: string, format: uuid }
+        userId: { type: string, format: uuid, description: Collaborateur concerné }
+        before: { type: [object, 'null'] }
+        after: { type: [object, 'null'] }
+        reason: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+
+    CorrectionRequest:
+      type: object
+      description: Nouveau modèle à créer.
+      required: [id, userId, date, clockIn, clockOut, reason, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        date: { type: string, format: date }
+        clockIn: { type: string, format: date-time }
+        clockOut: { type: string, format: date-time }
+        reason: { type: string }
+        status: { $ref: '#/components/schemas/RequestStatus' }
+        decisionComment: { type: [string, 'null'] }
+        decidedById: { type: [string, 'null'], format: uuid }
+        decidedAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+
+    CorrectionRequestCreate:
+      type: object
+      required: [date, clockIn, clockOut, reason]
+      properties:
+        date: { type: string, format: date }
+        clockIn: { type: string, format: date-time }
+        clockOut: { type: string, format: date-time }
+        reason: { type: string, minLength: 5 }
+
+    Absence:
+      type: object
+      required: [id, userId, startDate, endDate, type]
+      properties:
+        id: { type: string, format: uuid }
+        userId: { type: string, format: uuid }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        type: { $ref: '#/components/schemas/AbsenceType' }
+        createdById: { type: [string, 'null'], format: uuid }
+        createdAt: { type: string, format: date-time }
+
+    AbsenceCreate:
+      type: object
+      required: [userId, startDate, endDate, type]
+      properties:
+        userId: { type: string, format: uuid }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        type: { $ref: '#/components/schemas/AbsenceType' }
+
+    Message:
+      type: object
+      description: Nouveau modèle à créer.
+      required: [id, subject, body, sender, read, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        subject: { type: string, maxLength: 200 }
+        body: { type: string }
+        sender:
+          type: object
+          properties:
+            id: { type: [string, 'null'], format: uuid, description: null pour un message automatique }
+            name: { type: string, example: Sophie Lambert }
+            label: { type: string, example: Votre manager }
+        system: { type: boolean, description: Message automatique de Time Manager (rappels de clôture, départ non pointé) }
+        read: { type: boolean }
+        createdAt: { type: string, format: date-time }

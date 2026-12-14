@@ -66,7 +66,7 @@ Trois règles sont écrites en SQL dans la migration, parce que Prisma ne sait p
 
 ## Comptes de démo
 
-`make seed` crée 18 comptes, 3 équipes et 4 semaines de pointages qui se terminent la veille du jour où il est lancé. Tous les comptes ont le mot de passe `Testtest1#`. Il fait moins de 12 caractères : le seed écrit le hash directement et n'est pas soumis à la politique des mots de passe, qui ne s'applique qu'aux mots de passe choisis par l'API.
+`make seed` crée 18 comptes, 3 équipes et 4 semaines de pointages qui se terminent la veille du jour où il est lancé. Tous les comptes ont le mot de passe `testtest`. Il fait moins de 12 caractères : le seed écrit le hash directement et n'est pas soumis à la politique des mots de passe, qui ne s'applique qu'aux mots de passe choisis par l'API.
 
 | Rôle | Email | À montrer |
 | --- | --- | --- |
