@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, unwrap } from '@/shared/api/client';
+import { ApiError, api, unwrap } from '@/shared/api/client';
 import { cles } from '@/shared/api/query';
 import { useAuth } from '@/features/auth/AuthProvider';
 import { useTeams } from '@/features/teams/hooks';
@@ -67,12 +67,16 @@ export function useEnregistrerUser() {
       let enregistre;
       if (!id) {
         if (!corps.phone) delete corps.phone;
-        enregistre = unwrap(await api.POST('/users', { body: { ...corps, role: corps.role || 'EMPLOYEE' } }));
+        const reponse = await api.POST('/users', { body: { ...corps, role: corps.role || 'EMPLOYEE' } });
+        if (reponse.response.status === 409) throw new ApiError(409, 'Cet email est déjà utilisé.');
+        enregistre = unwrap(reponse);
       } else {
         const modifs = differences(userVersApi(avant), corps);
-        enregistre = Object.keys(modifs).length
-          ? unwrap(await api.PATCH('/users/{userId}', { params: { path: { userId: id } }, body: modifs }))
-          : null;
+        if (Object.keys(modifs).length) {
+          const reponse = await api.PATCH('/users/{userId}', { params: { path: { userId: id } }, body: modifs });
+          if (reponse.response.status === 409) throw new ApiError(409, 'Cet email est déjà utilisé.');
+          enregistre = unwrap(reponse);
+        }
         const motif = motifVersApi(apres);
         if (JSON.stringify(motif) !== JSON.stringify(motifVersApi(avant))) {
           unwrap(await api.PUT('/users/{userId}/shifts', { params: { path: { userId: id } }, body: motif }));

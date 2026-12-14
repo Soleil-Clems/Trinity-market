@@ -193,6 +193,13 @@ function Fiche({ id, initial, teams }) {
                     ))}
                 </optgroup>
               ))}
+              {teams
+                .filter((t) => !DEPARTEMENTS.includes(t.departement))
+                .map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.nom}
+                  </option>
+                ))}
             </SelectField>
           </div>
         </div>

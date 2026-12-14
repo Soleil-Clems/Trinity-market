@@ -9,7 +9,7 @@ export function equipesDepuisUtilisateurs(utilisateurs) {
   const equipes = new Map();
   utilisateurs.forEach((u) =>
     (u.teams || []).forEach((t) => {
-      if (!equipes.has(t.id)) equipes.set(t.id, { id: t.id, name: t.name, memberIds: [] });
+      if (!equipes.has(t.id)) equipes.set(t.id, { id: t.id, name: t.name, description: 'Équipes', memberIds: [] });
       equipes.get(t.id).memberIds.push(u.id);
     }),
   );

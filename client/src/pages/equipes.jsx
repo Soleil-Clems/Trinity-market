@@ -193,7 +193,10 @@ export default function Equipes() {
     );
   }
 
-  const departements = DEPARTEMENTS.filter((d) => teams.some((t) => t.departement === d));
+  const departements = [
+    ...DEPARTEMENTS.filter((d) => teams.some((t) => t.departement === d)),
+    ...new Set(teams.map((t) => t.departement).filter((d) => d && !DEPARTEMENTS.includes(d))),
+  ];
   const deplies = ouverts ?? (departements.length === 1 ? departements : []);
   const { from, to } = periode(cle, now);
   const parEquipe = new Map(

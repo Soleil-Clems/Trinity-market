@@ -217,16 +217,18 @@ export function useTemps({ absences: plageAbsences } = {}) {
   function demander(d) {
     return executer(
       async () => {
-        unwrap(
-          await api.POST('/correction-requests', {
-            body: {
-              date: d.date,
-              clockIn: horodatage(d.date, d.arrivee),
-              clockOut: horodatage(d.date, d.depart),
-              reason: d.motif,
-            },
-          }),
-        );
+        const reponse = await api.POST('/correction-requests', {
+          body: {
+            date: d.date,
+            clockIn: horodatage(d.date, d.arrivee),
+            clockOut: horodatage(d.date, d.depart),
+            reason: d.motif,
+          },
+        });
+        if (reponse.response.status === 409) {
+          throw new ApiError(409, 'Vous avez déjà une demande en attente pour ce jour.');
+        }
+        unwrap(reponse);
       },
       () => rafraichir(cles.demandes),
     );
