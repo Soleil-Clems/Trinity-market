@@ -22,6 +22,12 @@ enum ClockSource {
   MANUAL
 }
 
+enum CorrectionRequestStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 enum TokenPurpose {
   ACTIVATION
   PASSWORD_RESET
@@ -57,6 +63,8 @@ model User {
   refreshTokens       RefreshToken[]
   passwordResetTokens PasswordResetToken[]
   auditLogs           AuditLog[]
+  correctionRequests  CorrectionRequest[]  @relation("CorrectionRequestUser")
+  decidedCorrections  CorrectionRequest[]  @relation("CorrectionRequestDecider")
 
   @@map("users")
 }
@@ -173,6 +181,27 @@ model AuthAttempt {
   @@index([keyHash, attemptedAt])
   @@index([attemptedAt])
   @@map("auth_attempts")
+}
+
+model CorrectionRequest {
+  id              String                  @id @default(uuid(7)) @db.Uuid
+  userId          String                  @map("user_id") @db.Uuid
+  date            DateTime                @db.Date
+  clockIn         DateTime                @map("clock_in") @db.Timestamptz(3)
+  clockOut        DateTime                @map("clock_out") @db.Timestamptz(3)
+  reason          String                  @db.VarChar(500)
+  status          CorrectionRequestStatus @default(PENDING)
+  decisionComment String?                 @map("decision_comment") @db.VarChar(500)
+  decidedById     String?                 @map("decided_by_id") @db.Uuid
+  decidedAt       DateTime?               @map("decided_at") @db.Timestamptz(3)
+  createdAt       DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime                @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user      User  @relation("CorrectionRequestUser", fields: [userId], references: [id], onDelete: Restrict)
+  decidedBy User? @relation("CorrectionRequestDecider", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@index([userId, status])
+  @@map("correction_requests")
 }
 
 model AuditLog {

@@ -3,7 +3,7 @@ import { createZodDto } from '../../common/validation/zod-dto.js';
 
 export const MAX_RANGE_DAYS = 366;
 
-const instant = z.iso
+export const instant = z.iso
   .datetime({ offset: true })
   .transform((value) => new Date(value));
 
@@ -29,5 +29,19 @@ export class SessionsQueryDto extends createZodDto(
     .refine(({ from, to }) => !from || !to || from.getTime() < to.getTime(), {
       message: 'from must be before to',
       path: ['from'],
+    }),
+) {}
+
+export class CreateSessionDto extends createZodDto(
+  z
+    .object({
+      userId: z.uuid(),
+      clockIn: instant,
+      clockOut: instant.nullable().optional(),
+      reason: z.string().trim().min(3).max(500),
+    })
+    .refine(({ clockIn, clockOut }) => !clockOut || clockOut > clockIn, {
+      message: 'clockOut must be after clockIn',
+      path: ['clockOut'],
     }),
 ) {}

@@ -13,7 +13,6 @@ info:
     - Cloisonnement : un MANAGER ne voit que les membres de ses équipes, un EMPLOYEE que ses propres données.
 
     Écarts avec le schéma Prisma actuel (server/prisma/schema.prisma), à trancher par le backend
-    - CorrectionRequest : aucun modèle. Nécessaire pour les demandes de correction des employés.
     - Message : aucun modèle. Nécessaire pour la boîte de réception.
     - Jours de télétravail fixes : aucun champ.
     - Team.trackPunctuality : aucun champ (le front suit la ponctualité seulement pour certaines équipes).
@@ -421,6 +420,7 @@ paths:
       summary: Crée un pointage manquant (correction)
       description: Écran page d'un membre, bouton Corriger sur une journée sans pointage. source vaut MANUAL. Écrit un AuditLog.
       x-roles: [MANAGER, ADMIN]
+      x-status: existing
       requestBody:
         required: true
         content:
@@ -509,8 +509,9 @@ paths:
     get:
       tags: [correction-requests]
       summary: Demandes de correction
-      description: Écrans Corrections, Supervision (compteur de la sidebar) et Mes demandes. Un EMPLOYEE ne reçoit que les siennes. Nouveau modèle à créer.
+      description: Écrans Corrections, Supervision (compteur de la sidebar) et Mes demandes. Un EMPLOYEE ne reçoit que les siennes ; un MANAGER celles de ses équipes, sans les siennes.
       x-roles: [EMPLOYEE, MANAGER, ADMIN]
+      x-status: existing
       parameters:
         - { name: status, in: query, schema: { $ref: '#/components/schemas/RequestStatus' } }
         - { name: teamId, in: query, schema: { type: string, format: uuid } }
@@ -527,6 +528,7 @@ paths:
       summary: Demande une correction de ses heures
       description: Écrans Pointer (départ non pointé), Mes heures (contester une journée) et Mes demandes.
       x-roles: [EMPLOYEE, MANAGER, ADMIN]
+      x-status: existing
       requestBody:
         required: true
         content:
@@ -548,6 +550,7 @@ paths:
       summary: Applique une demande de correction
       description: Corrige ou crée la WorkSession concernée et écrit un AuditLog dont le motif reprend celui de l'employé.
       x-roles: [MANAGER, ADMIN]
+      x-status: existing
       requestBody:
         required: false
         content:
@@ -571,6 +574,7 @@ paths:
       tags: [correction-requests]
       summary: Refuse une demande de correction
       x-roles: [MANAGER, ADMIN]
+      x-status: existing
       requestBody:
         required: true
         content:
@@ -978,7 +982,6 @@ components:
 
     CorrectionRequest:
       type: object
-      description: Nouveau modèle à créer.
       required: [id, userId, date, clockIn, clockOut, reason, status, createdAt]
       properties:
         id: { type: string, format: uuid }

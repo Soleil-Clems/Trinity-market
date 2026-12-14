@@ -24,6 +24,7 @@ async function main(): Promise<void> {
         await tx.auditLog.deleteMany();
         await tx.passwordResetToken.deleteMany();
         await tx.refreshToken.deleteMany();
+        await tx.correctionRequest.deleteMany();
         await tx.absence.deleteMany();
         await tx.workSession.deleteMany();
         await tx.shift.deleteMany();

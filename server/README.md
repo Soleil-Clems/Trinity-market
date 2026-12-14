@@ -174,6 +174,21 @@ Flux OpenID Connect *Authorization Code + PKCE* avec Microsoft Entra ID, implém
 - **Suppression** : le compte est anonymisé (nom, email, téléphone, identifiant Microsoft et mot de passe effacés), ses sessions et liens en cours sont révoqués, et ses pointages sont conservés. Un compte qui gère encore des équipes renvoie 409 : il faut d'abord confier ses équipes à un autre manager.
 - **Sortie** : `user.presenter.ts` construit la réponse champ par champ. Ni `passwordHash`, ni `microsoftId`, ni aucun token n'en sortent.
 
+## Demandes de correction
+
+| Route | Qui | Rôle |
+| --- | --- | --- |
+| `POST /api/correction-requests` | Tout utilisateur connecté | Demande l'arrivée et le départ d'une journée passée, avec un motif |
+| `GET /api/correction-requests` | Tout utilisateur connecté | Les siennes pour un employé ; celles de ses équipes pour un manager, celles de tous pour un admin, sans les leurs ; filtre `status` |
+| `POST /api/correction-requests/{id}/approve` | Manager de ses équipes, admin | Applique la demande |
+| `POST /api/correction-requests/{id}/reject` | Manager de ses équipes, admin | Refuse, avec un motif visible par l'employé |
+| `POST /api/work-sessions` | Manager de ses équipes, admin | Ajoute une session oubliée (source `MANUAL`) |
+
+- **Une demande porte sur toute la journée** : l'arrivée remplace la première arrivée du jour, le départ remplace le dernier départ, et les pauses entre les deux sont gardées. Une journée sans session en reçoit une, créée avec la source `MANUAL`. Le calcul est la fonction pure `planApproval()` de `correction-plan.ts`.
+- **Validation** : l'arrivée tombe le jour demandé dans le fuseau de l'employé, le départ est passé et suit l'arrivée, l'écart ne dépasse pas 24 h. Une seule demande en attente par jour (409).
+- **Décision** : jamais sur sa propre demande (403). Une demande déjà traitée renvoie 409, même si deux managers valident en même temps. Si la journée corrigée chevauche une autre session, c'est 409 et rien n'est modifié.
+- **Audit** : chaque session corrigée ou créée écrit une ligne dans `audit_logs`, avec l'avant, l'après et le motif de l'employé.
+
 ## Mails en développement
 
 Mailpit intercepte les mails envoyés par le backend (`SMTP_HOST=mailpit`, `SMTP_PORT=1025`) et les affiche sur http://localhost:8025. Aucun mail ne sort réellement. Les tests d'intégration remplacent `MailService` par un faux qui garde les mails en mémoire.

@@ -18,6 +18,7 @@ import {
   isForgotten,
 } from './clock-state.js';
 import { MAX_RANGE_DAYS } from './dto/sessions.dto.js';
+import { overlapsAnotherSession } from './session-overlap.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_RANGE_DAYS = 31;
@@ -44,6 +45,13 @@ export interface SessionList {
   from: Date;
   to: Date;
   sessions: SessionView[];
+}
+
+export interface ManualSession {
+  userId: string;
+  clockIn: Date;
+  clockOut?: Date | null;
+  reason: string;
 }
 
 export interface SessionCorrection {
@@ -165,17 +173,14 @@ export class ClocksService {
       throw new UnprocessableEntityException('clockOut must be after clockIn');
     }
 
-    const overlapping = await this.prisma.workSession.findFirst({
-      where: {
-        userId: session.userId,
-        id: { not: session.id },
-        ...(clockOut ? { clockIn: { lt: clockOut } } : {}),
-        OR: [{ clockOut: null }, { clockOut: { gt: clockIn } }],
-      },
-      select: { id: true },
-    });
-
-    if (overlapping) {
+    if (
+      await overlapsAnotherSession(
+        this.prisma,
+        session.userId,
+        { clockIn, clockOut },
+        [session.id],
+      )
+    ) {
       throw new ConflictException(
         'The corrected session overlaps another session',
       );
@@ -201,6 +206,63 @@ export class ClocksService {
     ]);
 
     return this.view(updated, now);
+  }
+
+  async create(
+    actor: AuthenticatedUser,
+    session: ManualSession,
+  ): Promise<SessionView> {
+    const now = new Date();
+    const clockOut = session.clockOut ?? null;
+
+    if (
+      session.userId === actor.id ||
+      !(await this.policy.canAccessUser(actor, session.userId))
+    ) {
+      throw new ForbiddenException(FORBIDDEN_MESSAGE);
+    }
+
+    if (session.clockIn > now || (clockOut && clockOut > now)) {
+      throw new UnprocessableEntityException(
+        'A session cannot end or start in the future',
+      );
+    }
+
+    if (
+      await overlapsAnotherSession(
+        this.prisma,
+        session.userId,
+        { clockIn: session.clockIn, clockOut },
+        [],
+      )
+    ) {
+      throw new ConflictException('The session overlaps another session');
+    }
+
+    const created = await this.prisma.$transaction(async (tx) => {
+      const row = await tx.workSession.create({
+        data: {
+          userId: session.userId,
+          clockIn: session.clockIn,
+          clockOut,
+          source: 'MANUAL',
+        },
+        select: SESSION_FIELDS,
+      });
+      await tx.auditLog.create({
+        data: {
+          actorId: actor.id,
+          action: 'work_session.created',
+          entityType: 'work_session',
+          entityId: row.id,
+          after: this.times(row),
+          reason: session.reason,
+        },
+      });
+      return row;
+    });
+
+    return this.view(created, now);
   }
 
   private async openSession(userId: string, now: Date): Promise<void> {

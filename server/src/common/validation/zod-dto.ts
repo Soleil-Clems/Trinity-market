@@ -24,11 +24,27 @@ export function createZodDto<T extends z.ZodType>(schema: T): ZodDto<T> {
       return Object.fromEntries(
         Object.entries(properties).map(([name, property]) => [
           name,
-          { ...property, required: required.includes(name) },
+          { ...collapseNullable(property), required: required.includes(name) },
         ]),
       );
     }
   }
 
   return Dto as unknown as ZodDto<T>;
+}
+
+function collapseNullable(
+  property: Record<string, unknown>,
+): Record<string, unknown> {
+  const variants = property.anyOf as Record<string, unknown>[] | undefined;
+  const values = variants?.filter(({ type }) => type !== 'null');
+
+  if (!variants || variants.length !== 2 || values?.length !== 1) {
+    return property;
+  }
+
+  const rest = { ...property };
+  delete rest.anyOf;
+
+  return { ...rest, ...values[0], type: [values[0].type, 'null'] };
 }

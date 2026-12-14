@@ -1,6 +1,15 @@
-import { Body, Controller, Get, Param, Patch, Query } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 import {
   ApiConflictResponse,
+  ApiCreatedResponse,
   ApiForbiddenResponse,
   ApiOkResponse,
   ApiOperation,
@@ -14,7 +23,11 @@ import { CurrentUser } from '../auth/current-user.decorator.js';
 import type { AuthenticatedUser } from '../auth/current-user.decorator.js';
 import type { SessionList, SessionView } from './clocks.service.js';
 import { ClocksService } from './clocks.service.js';
-import { CorrectSessionDto, SessionsQueryDto } from './dto/sessions.dto.js';
+import {
+  CorrectSessionDto,
+  CreateSessionDto,
+  SessionsQueryDto,
+} from './dto/sessions.dto.js';
 
 @ApiTags('sessions')
 @ApiUnauthorizedResponse({ description: 'Non authentifié' })
@@ -56,5 +69,23 @@ export class SessionsController {
     @Body() body: CorrectSessionDto,
   ): Promise<SessionView> {
     return this.clocks.correct(user, sessionId, body);
+  }
+
+  @Post('work-sessions')
+  @Roles('MANAGER', 'ADMIN')
+  @ApiOperation({
+    summary: 'Ajoute une session oubliée',
+    description:
+      'Source MANUAL, motif obligatoire, écrite dans le journal d’audit. Un manager n’ajoute que pour les membres de ses équipes, et jamais pour lui-même.',
+  })
+  @ApiCreatedResponse({ description: 'Session ajoutée' })
+  @ApiConflictResponse({
+    description: 'La session chevauche une autre session',
+  })
+  create(
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: CreateSessionDto,
+  ): Promise<SessionView> {
+    return this.clocks.create(user, body);
   }
 }

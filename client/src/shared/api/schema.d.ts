@@ -1130,7 +1130,7 @@ export interface paths {
         };
         /**
          * Demandes de correction
-         * @description Écrans Corrections, Supervision (compteur de la sidebar) et Mes demandes. Un EMPLOYEE ne reçoit que les siennes. Nouveau modèle à créer.
+         * @description Écrans Corrections, Supervision (compteur de la sidebar) et Mes demandes. Un EMPLOYEE ne reçoit que les siennes ; un MANAGER celles de ses équipes, sans les siennes.
          */
         get: {
             parameters: {
@@ -1832,7 +1832,6 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
         };
-        /** @description Nouveau modèle à créer. */
         CorrectionRequest: {
             /** Format: uuid */
             id: string;

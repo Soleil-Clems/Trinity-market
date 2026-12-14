@@ -32,7 +32,8 @@ La colonne **Contrôle** dit comment la restriction est appliquée :
 | utilisateur | `@CanAccessUser()` : l'`{id}` de la route doit être soi, un membre d'une équipe gérée, ou n'importe qui pour un admin |
 | équipe | `@CanAccessTeam()` : l'`{id}` de la route doit être une équipe gérée, ou n'importe laquelle pour un admin |
 | filtre | Route de liste : le service filtre les résultats avec `AccessPolicyService.visibleUsers()` ou `visibleTeams()` |
-| session | `ClocksService.correct()` : la session doit appartenir à un utilisateur accessible, et jamais à soi-même (un manager ne corrige pas ses propres pointages) |
+| session | `ClocksService.correct()` et `create()` : la session doit appartenir à un utilisateur accessible, et jamais à soi-même (un manager ne corrige pas ses propres pointages) |
+| demande | `CorrectionRequestsService` : la demande doit venir d'un utilisateur accessible, et jamais de soi-même ; la liste est filtrée comme pour `filtre` |
 
 Une route refusée par le contrôle de propriété renvoie 403, même si la ressource n'existe pas : un manager ne
 peut pas deviner quels identifiants existent hors de ses équipes.
@@ -70,6 +71,11 @@ peut pas deviner quels identifiants existent hors de ses équipes.
 | `GET /api/me/clock` | B-09 | Non | Oui | Oui | Oui | — |
 | `PATCH /api/sessions/{id}` | B-09 | Non | Non | Ses équipes | Oui | session |
 | `GET /api/users/{id}/sessions` | B-09 | Non | Soi | Ses équipes | Oui | utilisateur |
+| `POST /api/work-sessions` | B-09 | Non | Non | Ses équipes | Oui | session |
+| `GET /api/correction-requests` | B-09 | Non | Soi | Ses équipes | Oui | demande |
+| `POST /api/correction-requests` | B-09 | Non | Soi | Soi | Soi | — |
+| `POST /api/correction-requests/{id}/approve` | B-09 | Non | Non | Ses équipes | Oui | demande |
+| `POST /api/correction-requests/{id}/reject` | B-09 | Non | Non | Ses équipes | Oui | demande |
 | `GET /api/users/{id}/summary` | B-10 | Non | Soi | Ses équipes | Oui | utilisateur |
 | `GET /api/teams/{id}/averages` | B-11 | Non | Non | Ses équipes | Oui | équipe |
 | `GET /api/reports/kpis` | B-12 | Non | Non | Ses équipes | Oui | filtre |

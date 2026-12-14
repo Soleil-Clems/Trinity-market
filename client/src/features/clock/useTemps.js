@@ -12,9 +12,11 @@ import {
   TYPE_DEPUIS_API,
   TYPE_VERS_API,
   addDays,
+  dateLocale,
   heureLocale,
   horodatage,
   iso,
+  jourCourt,
   lundi,
   sessionsVersJours,
 } from './temps';
@@ -151,9 +153,11 @@ export function useTemps({ absences: plageAbsences } = {}) {
     } catch (e) {
       if (!(e instanceof ApiError) || (e.status !== 401 && e.status !== 403)) {
         toast.erreur(
-          e instanceof ApiError
-            ? e.fields[0]?.message || e.message
-            : 'Le serveur ne répond pas. Réessayez dans un instant.',
+          !(e instanceof ApiError)
+            ? 'Le serveur ne répond pas. Réessayez dans un instant.'
+            : e.status === 404
+              ? 'Cette fonction n’est pas encore disponible. Demandez à votre manager de faire la modification.'
+              : e.fields[0]?.message || e.message,
         );
       }
       return false;
@@ -172,6 +176,12 @@ export function useTemps({ absences: plageAbsences } = {}) {
       async () => {
         const avant = unwrap(await api.GET('/me/clock'));
         const entrer = action === 'arrivee' || action === 'reprise';
+        if (entrer && avant.forgotten) {
+          throw new ApiError(
+            409,
+            `Votre pointage du ${jourCourt(dateLocale(avant.since))} est resté ouvert. Utilisez « Demander une correction » pour indiquer votre heure de départ ; vous pourrez pointer dès que votre manager l’aura acceptée.`,
+          );
+        }
         if (entrer === (avant.status === 'IN')) return;
         unwrap(await api.POST('/me/clock'));
         if (action === 'pause') noterPause(avant.sessionId);
